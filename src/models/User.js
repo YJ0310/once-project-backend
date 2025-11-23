@@ -22,6 +22,15 @@ const userSchema = new mongoose.Schema({
     required: true,
     minlength: 6
   },
+  googleId: {
+    type: String,
+    sparse: true,
+    unique: true
+  },
+  needsOnboarding: {
+    type: Boolean,
+    default: false
+  },
   profile: {
     firstName: {
       type: String,
@@ -108,7 +117,11 @@ userSchema.index({ 'profile.faculty': 1 });
 
 // Hash password before saving
 userSchema.pre('save', async function(next) {
+  // Skip password hashing if user has Google ID and password hasn't changed
   if (!this.isModified('password')) return next();
+  
+  // For Google OAuth users, password is auto-generated, no need to hash
+  if (this.googleId && !this.isModified('password')) return next();
   
   try {
     const salt = await bcrypt.genSalt(12);

@@ -5,7 +5,11 @@ const helmet = require('helmet');
 const compression = require('compression');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
+const passport = require('passport');
 require('dotenv').config();
+
+// Import passport configuration
+require('./config/passport');
 
 // Import routes
 const authRoutes = require('./routes/auth');
@@ -44,6 +48,9 @@ app.use(cors({
 // Body parsing middleware
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Initialize Passport
+app.use(passport.initialize());
 
 // Logging
 app.use(morgan('combined'));

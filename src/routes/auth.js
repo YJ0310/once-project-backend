@@ -1,5 +1,6 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const passport = require('passport');
 const { body, validationResult } = require('express-validator');
 const User = require('../models/User');
 const { auth } = require('../middleware/auth');
@@ -282,6 +283,132 @@ router.get('/me', auth, (req, res) => {
       user: req.user
     }
   });
+});
+
+// @route   GET /api/auth/google
+// @desc    Initiate Google OAuth flow
+// @access  Public
+router.get('/google',
+  passport.authenticate('google', { 
+    scope: ['profile', 'email'],
+    session: false
+  })
+);
+
+// @route   GET /api/auth/google/callback
+// @desc    Google OAuth callback
+// @access  Public
+router.get('/google/callback',
+  passport.authenticate('google', { 
+    session: false,
+    failureRedirect: `${process.env.FRONTEND_URL}/login?error=oauth_failed`
+  }),
+  async (req, res) => {
+    try {
+      const user = req.user;
+
+      // Generate tokens
+      const { accessToken, refreshToken } = generateTokens(user._id);
+
+      // Save refresh token
+      user.refreshTokens.push({
+        token: refreshToken,
+        createdAt: new Date()
+      });
+      user.lastLoginAt = new Date();
+      await user.save();
+
+      // Redirect to frontend with tokens
+      // If user needs onboarding, redirect to onboarding page
+      if (user.needsOnboarding) {
+        res.redirect(
+          `${process.env.FRONTEND_URL}/onboarding?token=${accessToken}&refresh=${refreshToken}`
+        );
+      } else {
+        res.redirect(
+          `${process.env.FRONTEND_URL}/auth/success?token=${accessToken}&refresh=${refreshToken}`
+        );
+      }
+    } catch (error) {
+      console.error('Google OAuth callback error:', error);
+      res.redirect(`${process.env.FRONTEND_URL}/login?error=server_error`);
+    }
+  }
+);
+
+// @route   PUT /api/auth/complete-onboarding
+// @desc    Complete onboarding for Google OAuth users
+// @access  Private
+router.put('/complete-onboarding', [
+  auth,
+  body('umId')
+    .matches(/^[A-Z]{3}\d{6}$/)
+    .withMessage('Invalid UM ID format (e.g., ABC123456)'),
+  body('profile.faculty')
+    .notEmpty()
+    .withMessage('Faculty is required'),
+  body('profile.course')
+    .trim()
+    .isLength({ min: 1 })
+    .withMessage('Course is required'),
+  body('profile.yearOfStudy')
+    .isInt({ min: 1, max: 6 })
+    .withMessage('Year of study must be between 1 and 6')
+], async (req, res, next) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Validation failed',
+        errors: errors.array()
+      });
+    }
+
+    const user = req.user;
+
+    if (!user.needsOnboarding) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'User has already completed onboarding'
+      });
+    }
+
+    const { umId, profile } = req.body;
+
+    // Check if UM ID is already taken
+    const existingUser = await User.findOne({ 
+      umId, 
+      _id: { $ne: user._id } 
+    });
+
+    if (existingUser) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'UM ID is already registered'
+      });
+    }
+
+    // Update user profile
+    user.umId = umId;
+    user.profile.faculty = profile.faculty;
+    user.profile.course = profile.course;
+    user.profile.yearOfStudy = profile.yearOfStudy;
+    user.needsOnboarding = false;
+
+    await user.save();
+
+    res.json({
+      status: 'success',
+      message: 'Onboarding completed successfully',
+      data: {
+        user: user.toJSON()
+      }
+    });
+
+  } catch (error) {
+    next(error);
+  }
 });
 
 module.exports = router;
